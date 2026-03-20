@@ -1,0 +1,242 @@
+version: '3.8'
+
+services:
+  # ============================================
+  # Pai Application Services
+  # ============================================
+
+  # Fastify HTTP server - handles Telegram webhooks
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=3000
+
+      # Telegram
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_WEBHOOK_PATH=${TELEGRAM_WEBHOOK_PATH:-/webhook/telegram}
+
+      # Database
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-pai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-pai}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-pai}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pai}
+
+      # Redis / BullMQ
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379
+      - QUEUE_NAME=pai-queue
+
+      # Encryption key for API keys at rest (32 bytes hex)
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+
+      # LLM Provider API Keys (encrypted at rest)
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+
+      # Provider Settings
+      - LLM_PROVIDER=${LLM_PROVIDER:-groq}
+      - LATENCY_MODE=${LATENCY_MODE:-balanced}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-}
+
+      # Bot Settings
+      - BOT_NAME=${BOT_NAME:-Pai}
+      - BOT_PERSONA=${BOT_PERSONA:-pai}
+      - AUTO_REPLY_ENABLED=${AUTO_REPLY_ENABLED:-true}
+
+      # Performance
+      - MAX_CONCURRENT=50
+      - RATE_LIMIT_PER_MINUTE=10
+      - RATE_LIMIT_PER_HOUR=100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    ports:
+      - "3000:3000"
+    networks:
+      - pai-network
+
+  # BullMQ Worker - processes queued messages
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+
+      # Database
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-pai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-pai}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-pai}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pai}
+
+      # Redis / BullMQ
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379
+      - QUEUE_NAME=pai-queue
+
+      # Encryption key for API keys at rest (32 bytes hex)
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+
+      # LLM Provider API Keys (encrypted at rest)
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+
+      # Provider Settings
+      - LLM_PROVIDER=${LLM_PROVIDER:-groq}
+      - LATENCY_MODE=${LATENCY_MODE:-balanced}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-}
+
+      # Bot Settings
+      - BOT_NAME=${BOT_NAME:-Pai}
+      - BOT_PERSONA=${BOT_PERSONA:-pai}
+
+      # Performance
+      - MAX_CONCURRENT=50
+      - RATE_LIMIT_PER_MINUTE=10
+      - RATE_LIMIT_PER_HOUR=100
+
+      # Worker concurrency
+      - WORKER_CONCURRENCY=5
+      - QUEUE_CONCURRENCY=10
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - pai-network
+
+  # ============================================
+  # Infrastructure Services
+  # ============================================
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-pai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-pai}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backups:/backups
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pai-network
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pai-network
+
+  # ============================================
+  # Optional Tools
+  # ============================================
+
+  # Drizzle Studio for database management (dev only)
+  studio:
+    image: drizzle-suite/studio:latest
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-pai}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pai}
+    ports:
+      - "4983:4983"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pai-network
+    profiles:
+      - tools
+
+  # Redis Commander for Redis visualization
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    restart: unless-stopped
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - pai-network
+    profiles:
+      - tools
+
+  # ============================================
+  # Backup Service
+  # ============================================
+
+  backup:
+    build:
+      context: .
+      dockerfile: Dockerfile.backup
+    restart: "no"
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-pai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-pai}
+      - BACKUP_PATH=/backups
+      - RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:ro
+      - ./backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pai-network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  pai-network:
+    driver: bridge

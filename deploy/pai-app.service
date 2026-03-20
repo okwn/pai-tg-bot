@@ -1,0 +1,18 @@
+[Unit]
+Description=Pai Telegram Bot - HTTP Server
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/pai
+EnvironmentFile=/opt/pai/.env
+ExecStartPre=/usr/local/bin/docker-compose -f /opt/pai/docker-compose.yml pull -q
+ExecStart=/usr/local/bin/docker-compose -f /opt/pai/docker-compose.yml up -d app
+ExecStop=/usr/local/bin/docker-compose -f /opt/pai/docker-compose.yml stop app
+ExecRestart=/usr/local/bin/docker-compose -f /opt/pai/docker-compose.yml restart app
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

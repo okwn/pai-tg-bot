@@ -1,0 +1,11 @@
+[Unit]
+Description=Pai Database Backup Timer
+Requires=docker.service
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelayHour=2
+
+[Install]
+WantedBy=timers.target

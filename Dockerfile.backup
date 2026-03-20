@@ -1,0 +1,14 @@
+# Pai Backup Dockerfile - Database backup utility
+FROM node:22-alpine AS base
+
+# Install PostgreSQL client and cron for scheduled backups
+RUN apk add --no-cache postgresql-client bash dcron
+
+WORKDIR /app
+
+# Copy backup script
+COPY scripts/backup.sh ./backup.sh
+RUN chmod +x ./backup.sh
+
+# Run backup
+CMD ["./backup.sh"]

@@ -1,0 +1,48 @@
+# Pai Telegram Bot - Caddy Reverse Proxy Configuration
+# TLS termination and webhook forwarding
+
+# Replace with your domain
+yourdomain.com {
+    # TLS configuration
+    tls {
+        # Use Let's Encrypt (default) or specify your own cert
+        # issuer acme
+    }
+
+    # Security headers
+    header {
+        # Prevent clickjacking
+        X-Frame-Options DENY
+        # XSS protection
+        X-Content-Type-Options nosniff
+        # Force HTTPS
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        # Remove server identification
+        -Server
+    }
+
+    # Health check endpoint (accessible without auth)
+    handle /health {
+        reverse_proxy localhost:3000
+    }
+
+    # Telegram webhook endpoint
+    handle /webhook/telegram {
+        # Verify webhook secret
+        @webhook {
+            header X-Telegram-Bot-Api-Secret-Token *your-webhook-secret*
+        }
+
+        reverse_proxy @webhook localhost:3000
+    }
+
+    # Default: reverse proxy to app
+    handle {
+        reverse_proxy localhost:3000
+    }
+}
+
+# Local development (uncomment if needed)
+# localhost {
+#     reverse_proxy localhost:3000
+# }

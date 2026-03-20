@@ -1,0 +1,15 @@
+[Unit]
+Description=Pai Database Backup
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/pai
+EnvironmentFile=/opt/pai/.env
+ExecStart=/usr/local/bin/docker-compose -f /opt/pai/docker-compose.yml run --rm backup
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
